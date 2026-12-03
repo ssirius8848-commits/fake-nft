@@ -1,0 +1,141 @@
+import random
+from base_plugin import BasePlugin, HookResult, HookStrategy
+from android_utils import run_on_ui_thread
+from ui.bulletin import BulletinHelper
+from ui.settings import Header, Input, Selector, Switch, Divider
+from android.view import Gravity, View
+from android.widget import LinearLayout, TextView, EditText, Switch as AndroidSwitch, ScrollView
+from android.graphics import Color, Typeface
+from android.graphics.drawable import GradientDrawable
+from org.telegram.messenger import AndroidUtilities
+from org.telegram.ui import LaunchActivity
+from org.telegram.ui.ActionBar import BottomSheet, Theme
+
+__id__ = "fake_nft_gifts"
+__name__ = "Fake NFT Gifts Generator"
+__description__ = "Локальный предпросмотр NFT-подарков с настройкой коллекции и оформления"
+__author__ = "User"
+__version__ = "6.2.0"
+__icon__ = "exteraPlugins/1"
+__app_version__ = ">=12.5.1"
+__sdk_version__ = ">=1.4.4.3"
+
+CACHED_MODELS, CACHED_PATTERNS = {}, []
+PLUGIN = None
+
+COLS = [
+    ("Plush Pepe", "#pepe", 3000, 440000, 1450000),
+    ("Durov's Cap", "#cap", 5000, 175000, 540000),
+    ("Heart Locket", "#heart", 2000, 260000, 890000),
+    ("Scared Cat", "#cat", 10000, 24000, 88000),
+    ("Loot Bag", "#bag", 15000, 32000, 115000),
+    ("Swiss Watch", "#watch", 8000, 41000, 160000),
+    ("Signet Ring", "#ring", 12000, 19000, 72000),
+    ("Perfume Bottle", "#perfume", 20000, 14000, 58000),
+]
+
+BGS = [
+    ("Mystic Purple", 0xFF8E54E9, 0xFF4776E6, 0xFF2E1A47),
+    ("Sunset Gold", 0xFFF2994A, 0xFFF2C94C, 0xFF5C3A14),
+    ("Deep Emerald", 0xFF11998E, 0xFF38EF7D, 0xFF0B3B36),
+    ("Ruby Red", 0xFFEB3349, 0xFFF45C43, 0xFF4A0E17),
+    ("Onyx Black", 0xFF434343, 0xFF141414, 0xFF000000),
+    ("Cyber Blue", 0xFF00C6FF, 0xFF0072FF, 0xFF061E45),
+    ("Neon Pink", 0xFFFF0099, 0xFF493240, 0xFF3B0926),
+]
+
+def fmt_stars(n): return f"{int(n):,}"
+def gen_price(a, b): r = random.randint(a, b); return (r // 10) * 10 + random.choice([0, 5, 9])
+def dp(v): return AndroidUtilities.dp(v)
+def open_send_dialog(title, total, c_num, price):
+    def _r():
+        try:
+            act = LaunchActivity.instance
+            frag = act.getActionBarLayout().getLastFragment() if act else None
+            if not frag: return
+            ctx = frag.getParentActivity(); sh = BottomSheet(ctx, True)
+            root = LinearLayout(ctx); root.setOrientation(LinearLayout.VERTICAL); root.setPadding(dp(18), dp(16), dp(18), dp(20))
+            h_tv = TextView(ctx); h_tv.setText("Предпросмотр подарка"); h_tv.setTextSize(20); h_tv.setTypeface(Typeface.DEFAULT_BOLD)
+            h_tv.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText)); h_tv.setPadding(0, 0, 0, dp(6)); root.addView(h_tv)
+            nd = c_num if c_num else (PLUGIN.get_setting("gift_num", "777") if PLUGIN else "777")
+            i_tv = TextView(ctx); i_tv.setText(f"Коллекционный подарок: {title} #{nd}"); i_tv.setTextSize(14)
+            i_tv.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText)); i_tv.setPadding(0, 0, 0, dp(14)); root.addView(i_tv)
+            inp = EditText(ctx); inp.setHint("Ваше сообщение"); inp.setTextSize(16); inp.setPadding(dp(14), dp(12), dp(14), dp(12))
+            inp.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText)); inp.setHintTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteHintText))
+            ibg = GradientDrawable(); ibg.setColor(Theme.getColor(Theme.key_windowBackgroundGray)); ibg.setCornerRadius(dp(12)); inp.setBackground(ibg); root.addView(inp)
+            row = LinearLayout(ctx); row.setOrientation(LinearLayout.HORIZONTAL); row.setGravity(Gravity.CENTER_VERTICAL); row.setPadding(dp(4), dp(16), dp(4), dp(16))
+            lbl = TextView(ctx); lbl.setText("Скрыть моё имя"); lbl.setTextSize(16); lbl.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText))
+            row.addView(lbl, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.0))
+            sw = AndroidSwitch(ctx); row.addView(sw); root.addView(row)
+            btn = TextView(ctx); btn.setText(f"Показать предпросмотр • ⭐ {fmt_stars(price)}"); btn.setTextSize(16); btn.setTypeface(Typeface.DEFAULT_BOLD)
+            at = Theme.getColor(Theme.key_featuredStickers_buttonText); btn.setTextColor(at if at != 0 else Color.WHITE); btn.setGravity(Gravity.CENTER); btn.setPadding(dp(16), dp(14), dp(16), dp(14))
+            btn.setBackground(Theme.createSimpleSelectorRoundRectDrawable(dp(12), Theme.getColor(Theme.key_featuredStickers_addButton), Theme.getColor(Theme.key_featuredStickers_addButtonPressed)))
+            class Click(View.OnClickListener):
+                def onClick(self, v):
+                    cap, hid = str(inp.getText()).strip(), bool(sw.isChecked())
+                    number = c_num if c_num is not None else (PLUGIN.get_setting("gift_num", "777") if PLUGIN else "777")
+                    details = f"Локальный предпросмотр: {title} #{number} · ⭐ {fmt_stars(price)}"
+                    if cap:
+                        details += f" · Сообщение: {cap}"
+                    details += " · Имя скрыто" if hid else " · Имя открыто"
+                    sh.dismiss()
+                    BulletinHelper.show_success(details)
+            btn.setOnClickListener(Click()); root.addView(btn); sc = ScrollView(ctx); sc.addView(root); sh.setCustomView(sc); frag.showDialog(sh)
+        except Exception as e: BulletinHelper.show_error(str(e))
+    run_on_ui_thread(_r)
+
+class FakeNftGiftsPlugin(BasePlugin):
+    def on_plugin_load(self):
+        global PLUGIN
+        PLUGIN = self
+        try:
+            self.add_on_send_message_hook()
+            run_on_ui_thread(lambda: BulletinHelper.show_success("Fake NFT Gifts загружен!"))
+        except Exception as e:
+            run_on_ui_thread(lambda: BulletinHelper.show_error(str(e)))
+
+    def on_send_message_hook(self, account, params):
+        message = getattr(params, "message", None)
+        if not isinstance(message, str):
+            return HookResult()
+
+        parts = message.strip().split()
+        if not parts:
+            return HookResult()
+
+        cmd = parts[0].lower()
+        item = COLS[(self.get_setting("collection_preset", 0) or 0) % len(COLS)] if cmd == "#nft" else next(
+            (entry for entry in COLS if cmd == entry[1]), None
+        )
+        if item is None:
+            return HookResult()
+
+        custom_name = (self.get_setting("custom_collection_name", "") or "").strip()
+        title = custom_name if cmd == "#nft" and custom_name else item[0]
+        number = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else None
+        price = gen_price(item[3], item[4])
+
+        open_send_dialog(title, item[2], number, price)
+        return HookResult(strategy=HookStrategy.CANCEL)
+
+    def create_settings(self):
+        return [
+            Header(text="Коллекция и эффекты"),
+            Selector(key="collection_preset", text="Коллекция (#nft)", default=0, items=[x[0] for x in COLS]),
+            Input(key="custom_collection_name", text="Своё название NFT", default=""),
+            Input(key="gift_num", text="Номер (#)", default="777"),
+            Switch(key="is_incoming", text="От собеседника (входящий)", default=False),
+            Switch(key="enable_confetti", text="Взрыв конфетти", default=True),
+            Switch(key="enable_banner", text="Плашка списания звёзд", default=True),
+            Header(text="Модель, фон и узор"),
+            Input(key="model_name", text="Название модели", default="Collector Edition"),
+            Input(key="model_rarity", text="Редкость (15 = 1.5%)", default="15"),
+            Input(key="model_idx", text=f"Скин из кэша ({sum(len(v) for v in CACHED_MODELS.values())})", default="0"),
+            Selector(key="bg_preset", text="Цвет фона", default=0, items=[x[0] for x in BGS]),
+            Input(key="custom_bg_name", text="Своё название фона", default=""),
+            Input(key="custom_c1", text="HEX центра (#FF0055)", default=""),
+            Input(key="custom_c2", text="HEX краев (#330011)", default=""),
+            Input(key="pattern_name", text="Название узора", default="Royal Crown"),
+            Input(key="pattern_idx", text=f"Узор из кэша ({len(CACHED_PATTERNS)})", default="0"),
+            Divider(text="Локальный предпросмотр: #pepe, #cap, #heart, #cat, #bag, #watch, #ring, #perfume, #nft")
+        ]
