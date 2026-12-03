@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "name": "Fake NFT Gifts",
+  "description": "Local-only NFT gift preview for exteraGram.",
+  "author": "User",
+  "plugins": [
+    {
+      "id": "fake_nft_gifts",
+      "name": "Fake NFT Gifts Generator",
+      "description": "Локальный предпросмотр NFT-подарков с настройкой коллекции и оформления",
+      "author": "User",
+      "version": "6.2.1",
+      "icon": "exteraPlugins/1",
+      "app_version": ">=12.5.1",
+      "sdk_version": ">=1.4.4.3",
+      "file": "fake_nft_gifts.plugin",
+      "sha256": "96b41f72b327998b365c69209b8ec6b72153976f7176dfcbc351cfd156b79935",
+      "size": 8749,
+      "updated_at": "2026-12-03T14:33:00Z"
+    }
+  ]
+}
