@@ -1,0 +1,211 @@
+import random
+from base_plugin import BasePlugin, MethodHook
+from android_utils import run_on_ui_thread
+from ui.bulletin import BulletinHelper
+from ui.settings import Header, Input, Selector, Switch, Divider
+from android.view import Gravity, View
+from android.widget import LinearLayout, TextView, EditText, Switch as AndroidSwitch, ScrollView
+from android.graphics import Color, Typeface
+from android.graphics.drawable import GradientDrawable
+from org.telegram.messenger import MessageObject, UserConfig, R, AndroidUtilities
+from org.telegram.tgnet import TLRPC
+from org.telegram.ui import ChatActivity, LaunchActivity
+from org.telegram.ui.ActionBar import BottomSheet, Theme
+from org.telegram.ui.Gifts import GiftSheet
+
+__id__ = "fake_nft_gifts"
+__name__ = "Fake NFT Gifts Generator"
+__description__ = "Окно отправки NFT, системный цвет, авто-цена, салют и карточка"
+__author__ = "User"
+__version__ = "6.2.0"
+__icon__ = "exteraPlugins/1"
+__app_version__ = ">=12.5.1"
+__sdk_version__ = ">=1.4.4.3"
+
+CACHED_MODELS, CACHED_PATTERNS, QUEUE, TRIGGERED = {}, [], [], set()
+PLUGIN, MARKER_ID = None, 5170233102089322756
+
+COLS = [
+    ("Plush Pepe", "#pepe", 3000, 440000, 1450000),
+    ("Durov's Cap", "#cap", 5000, 175000, 540000),
+    ("Heart Locket", "#heart", 2000, 260000, 890000),
+    ("Scared Cat", "#cat", 10000, 24000, 88000),
+    ("Loot Bag", "#bag", 15000, 32000, 115000),
+    ("Swiss Watch", "#watch", 8000, 41000, 160000),
+    ("Signet Ring", "#ring", 12000, 19000, 72000),
+    ("Perfume Bottle", "#perfume", 20000, 14000, 58000),
+]
+
+BGS = [
+    ("Mystic Purple", 0xFF8E54E9, 0xFF4776E6, 0xFF2E1A47),
+    ("Sunset Gold", 0xFFF2994A, 0xFFF2C94C, 0xFF5C3A14),
+    ("Deep Emerald", 0xFF11998E, 0xFF38EF7D, 0xFF0B3B36),
+    ("Ruby Red", 0xFFEB3349, 0xFFF45C43, 0xFF4A0E17),
+    ("Onyx Black", 0xFF434343, 0xFF141414, 0xFF000000),
+    ("Cyber Blue", 0xFF00C6FF, 0xFF0072FF, 0xFF061E45),
+    ("Neon Pink", 0xFFFF0099, 0xFF493240, 0xFF3B0926),
+]
+
+def fmt_stars(n): return f"{int(n):,}"
+def gen_price(a, b): r = random.randint(a, b); return (r // 10) * 10 + random.choice([0, 5, 9])
+def dp(v): return AndroidUtilities.dp(v)
+def open_send_dialog(title, total, c_num, price):
+    def _r():
+        try:
+            act = LaunchActivity.instance
+            frag = act.getActionBarLayout().getLastFragment() if act else None
+            if not frag: return
+            ctx = frag.getParentActivity(); sh = BottomSheet(ctx, True)
+            root = LinearLayout(ctx); root.setOrientation(LinearLayout.VERTICAL); root.setPadding(dp(18), dp(16), dp(18), dp(20))
+            h_tv = TextView(ctx); h_tv.setText("Отправить подарок"); h_tv.setTextSize(20); h_tv.setTypeface(Typeface.DEFAULT_BOLD)
+            h_tv.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText)); h_tv.setPadding(0, 0, 0, dp(6)); root.addView(h_tv)
+            nd = c_num if c_num else (PLUGIN.get_setting("gift_num", "777") if PLUGIN else "777")
+            i_tv = TextView(ctx); i_tv.setText(f"Коллекционный подарок: {title} #{nd}"); i_tv.setTextSize(14)
+            i_tv.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteGrayText)); i_tv.setPadding(0, 0, 0, dp(14)); root.addView(i_tv)
+            inp = EditText(ctx); inp.setHint("Ваше сообщение"); inp.setTextSize(16); inp.setPadding(dp(14), dp(12), dp(14), dp(12))
+            inp.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText)); inp.setHintTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteHintText))
+            ibg = GradientDrawable(); ibg.setColor(Theme.getColor(Theme.key_windowBackgroundGray)); ibg.setCornerRadius(dp(12)); inp.setBackground(ibg); root.addView(inp)
+            row = LinearLayout(ctx); row.setOrientation(LinearLayout.HORIZONTAL); row.setGravity(Gravity.CENTER_VERTICAL); row.setPadding(dp(4), dp(16), dp(4), dp(16))
+            lbl = TextView(ctx); lbl.setText("Скрыть моё имя"); lbl.setTextSize(16); lbl.setTextColor(Theme.getColor(Theme.key_windowBackgroundWhiteBlackText))
+            row.addView(lbl, LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1.0))
+            sw = AndroidSwitch(ctx); row.addView(sw); root.addView(row)
+            btn = TextView(ctx); btn.setText(f"Отправить подарок за ⭐ {fmt_stars(price)}"); btn.setTextSize(16); btn.setTypeface(Typeface.DEFAULT_BOLD)
+            at = Theme.getColor(Theme.key_featuredStickers_buttonText); btn.setTextColor(at if at != 0 else Color.WHITE); btn.setGravity(Gravity.CENTER); btn.setPadding(dp(16), dp(14), dp(16), dp(14))
+            btn.setBackground(Theme.createSimpleSelectorRoundRectDrawable(dp(12), Theme.getColor(Theme.key_featuredStickers_addButton), Theme.getColor(Theme.key_featuredStickers_addButtonPressed)))
+            class Click(View.OnClickListener):
+                def onClick(self, v):
+                    cap, hid = str(inp.getText()).strip(), bool(sw.isChecked()); sh.dismiss()
+                    QUEUE.append({"title": title, "total": total, "num": c_num, "price": price, "cap": cap, "hid": hid})
+                    if isinstance(frag, ChatActivity):
+                        frag.getChatActivityEnterView().setFieldText("#nft_ready"); frag.getChatActivityEnterView().sendMessage()
+            btn.setOnClickListener(Click()); root.addView(btn); sc = ScrollView(ctx); sc.addView(root); sh.setCustomView(sc); frag.showDialog(sh)
+        except Exception as e: BulletinHelper.show_error(str(e))
+    run_on_ui_thread(_r)
+
+class Sniffer(MethodHook):
+    def after_hooked_method(self, p):
+        g = p.thisObject
+        if g and hasattr(g, "title") and hasattr(g, "attributes") and str(g.title or "").strip():
+            t = str(g.title).strip(); CACHED_MODELS.setdefault(t, [])
+            for i in range(g.attributes.size()):
+                a = g.attributes.get(i)
+                if isinstance(a, TLRPC.TL_starGiftAttributeModel) and a.document and a.document not in CACHED_MODELS[t]: CACHED_MODELS[t].append(a.document)
+                elif isinstance(a, TLRPC.TL_starGiftAttributePattern) and a.document and a.document not in CACHED_PATTERNS: CACHED_PATTERNS.append(a.document)
+
+class MsgHook(MethodHook):
+    def before_hooked_method(self, p):
+        m = p.thisObject
+        if m and m.messageOwner and isinstance(m.messageOwner.message, str) and m.messageOwner.message.strip() == "#nft_ready" and QUEUE:
+            d = QUEUE.pop(0); act = TLRPC.TL_messageActionStarGiftUnique(); act.gift = build_gift(d["title"], d["total"], d["num"], d["price"]); act.flags |= 1
+            if d["cap"]: te = TLRPC.TL_textWithEntities(); te.text = d["cap"]; act.message = te; act.flags |= 2
+            if d["hid"]: act.flags |= 4
+            if PLUGIN and PLUGIN.get_setting("is_incoming", False) and m.messageOwner.peer_id and m.messageOwner.peer_id.user_id != 0:
+                m.messageOwner.out = False; m.messageOwner.from_id = TLRPC.TL_peerUser(); m.messageOwner.from_id.user_id = m.messageOwner.peer_id.user_id
+            m.messageOwner.action = act; m.messageOwner.message = ""
+            if getattr(m.messageOwner, "id", 0) not in TRIGGERED: TRIGGERED.add(getattr(m.messageOwner, "id", 0)); boom(d["price"])
+
+class ClickHook(MethodHook):
+    def before_hooked_method(self, p):
+        if len(p.args) > 0 and isinstance(p.args[0], MessageObject):
+            act = getattr(p.args[0].messageOwner, "action", None)
+            if isinstance(act, TLRPC.TL_messageActionStarGiftUnique) and getattr(act.gift, "id", 0) == MARKER_ID:
+                p.setResult(None); msg = p.args[0]
+                run_on_ui_thread(lambda: LaunchActivity.instance.getActionBarLayout().getLastFragment().showDialog(GiftSheet(LaunchActivity.instance, UserConfig.selectedAccount, msg, None)))
+
+class FakeNftGiftsPlugin(BasePlugin):
+    def on_plugin_load(self):
+        global PLUGIN; PLUGIN = self
+        try:
+            self.hook_method(TLRPC.TL_starGiftUnique.getClass().getDeclaredMethod("readParams", TLRPC.AbstractSerializedData.getClass(), bool), Sniffer())
+            um = MessageObject.getClass().getDeclaredMethod("updateLayout"); um.setAccessible(True); self.hook_method(um, MsgHook())
+            for m in ChatActivity.getClass().getDeclaredMethods():
+                if (m.getName() == "didPressMessageGift" or "Gift" in m.getName()) and len(m.getParameterTypes()) >= 1 and m.getParameterTypes()[0] == MessageObject.getClass():
+                    m.setAccessible(True); self.hook_method(m, ClickHook())
+            run_on_ui_thread(lambda: BulletinHelper.show_success("Fake NFT v6.2 загружен!"))
+        except Exception as e: run_on_ui_thread(lambda: BulletinHelper.show_error(str(e)))
+
+    def on_send_message_hook(self, account, params):
+        if not hasattr(params, "message") or not isinstance(params.message, str) or params.message.strip() == "#nft_ready": return None
+        parts = params.message.strip().split()
+        if not parts: return None
+        cmd = parts[0].lower()
+        m = COLS[(PLUGIN.get_setting("collection_preset", 0) if PLUGIN else 0) % len(COLS)] if cmd == "#nft" else next((x for x in COLS if cmd == x[1]), None)
+        if m:
+            c_col = PLUGIN.get_setting("custom_collection_name", "").strip() if PLUGIN else ""
+            title = c_col if (cmd == "#nft" and c_col) else m[0]
+            num = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else None
+            params.message = ""; open_send_dialog(title, m[2], num, gen_price(m[3], m[4]))
+        return None
+
+    def create_settings(self):
+        return [
+            Header(text="Коллекция и эффекты"),
+            Selector(key="collection_preset", text="Коллекция (#nft)", default=0, items=[x[0] for x in COLS]),
+            Input(key="custom_collection_name", text="Своё название NFT", default=""),
+            Input(key="gift_num", text="Номер (#)", default="777"),
+            Switch(key="is_incoming", text="От собеседника (входящий)", default=False),
+            Switch(key="enable_confetti", text="Взрыв конфетти", default=True),
+            Switch(key="enable_banner", text="Плашка списания звёзд", default=True),
+            Header(text="Модель, фон и узор"),
+            Input(key="model_name", text="Название модели", default="Collector Edition"),
+            Input(key="model_rarity", text="Редкость (15 = 1.5%)", default="15"),
+            Input(key="model_idx", text=f"Скин из кэша ({sum(len(v) for v in CACHED_MODELS.values())})", default="0"),
+            Selector(key="bg_preset", text="Цвет фона", default=0, items=[x[0] for x in BGS]),
+            Input(key="custom_bg_name", text="Своё название фона", default=""),
+            Input(key="custom_c1", text="HEX центра (#FF0055)", default=""),
+            Input(key="custom_c2", text="HEX краев (#330011)", default=""),
+            Input(key="pattern_name", text="Название узора", default="Royal Crown"),
+            Input(key="pattern_idx", text=f"Узор из кэша ({len(CACHED_PATTERNS)})", default="0"),
+            Divider(text="Команды: #pepe, #cap, #heart, #cat, #bag, #watch, #ring, #perfume, #nft")
+        ]
+import random
+from base_plugin import BasePlugin, MethodHook
+from android_utils import run_on_ui_thread
+from ui.bulletin import BulletinHelper
+from ui.settings import Header, Input, Selector, Switch, Divider
+from android.view import Gravity, View
+from android.widget import LinearLayout, TextView, EditText, Switch as AndroidSwitch, ScrollView
+from android.graphics import Color, Typeface
+from android.graphics.drawable import GradientDrawable
+from org.telegram.messenger import MessageObject, UserConfig, R, AndroidUtilities
+from org.telegram.tgnet import TLRPC
+from org.telegram.ui import ChatActivity, LaunchActivity
+from org.telegram.ui.ActionBar import BottomSheet, Theme
+from org.telegram.ui.Gifts import GiftSheet
+
+__id__ = "fake_nft_gifts"
+__name__ = "Fake NFT Gifts Generator"
+__description__ = "Окно отправки NFT, системный цвет, авто-цена, салют и карточка"
+__author__ = "User"
+__version__ = "6.2.0"
+__icon__ = "exteraPlugins/1"
+__app_version__ = ">=12.5.1"
+__sdk_version__ = ">=1.4.4.3"
+
+CACHED_MODELS, CACHED_PATTERNS, QUEUE, TRIGGERED = {}, [], [], set()
+PLUGIN, MARKER_ID = None, 5170233102089322756
+
+COLS = [
+    ("Plush Pepe", "#pepe", 3000, 440000, 1450000),
+    ("Durov's Cap", "#cap", 5000, 175000, 540000),
+    ("Heart Locket", "#heart", 2000, 260000, 890000),
+    ("Scared Cat", "#cat", 10000, 24000, 88000),
+    ("Loot Bag", "#bag", 15000, 32000, 115000),
+    ("Swiss Watch", "#watch", 8000, 41000, 160000),
+    ("Signet Ring", "#ring", 12000, 19000, 72000),
+    ("Perfume Bottle", "#perfume", 20000, 14000, 58000),
+]
+
+BGS = [
+    ("Mystic Purple", 0xFF8E54E9, 0xFF4776E6, 0xFF2E1A47),
+    ("Sunset Gold", 0xFFF2994A, 0xFFF2C94C, 0xFF5C3A14),
+    ("Deep Emerald", 0xFF11998E, 0xFF38EF7D, 0xFF0B3B36),
+    ("Ruby Red", 0xFFEB3349, 0xFFF45C43, 0xFF4A0E17),
+    ("Onyx Black", 0xFF434343, 0xFF141414, 0xFF000000),
+    ("Cyber Blue", 0xFF00C6FF, 0xFF0072FF, 0xFF061E45),
+    ("Neon Pink", 0xFFFF0099, 0xFF493240, 0xFF3B0926),
+]
+
+def fmt_stars(n): return f"{int(n):,}"
+def gen_price(a, b): r = random.randint(a, b); return (r // 10) * 10 + random.choice([0, 5, 9])
+def dp(v): return AndroidUtilities.dp(v)
