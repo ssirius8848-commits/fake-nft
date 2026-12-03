@@ -1,0 +1,22 @@
+{
+  "schema": 1,
+  "name": "Fake NFT Gifts",
+  "description": "Personal exteraGram plugin repository.",
+  "author": "User",
+  "plugins": [
+    {
+      "id": "fake_nft_gifts",
+      "name": "Fake NFT Gifts Generator",
+      "description": "Окно отправки NFT, системный цвет, авто-цена, салют и карточка",
+      "author": "User",
+      "version": "6.2.0",
+      "icon": "exteraPlugins/1",
+      "app_version": ">=12.5.1",
+      "sdk_version": ">=1.4.4.3",
+      "file": "fake_nft_gifts.plugin",
+      "sha256": "8d75646cea59bf5fa8d546c8759653807c8452d4d178f57fb6e682019b3121a2",
+      "size": 13506,
+      "updated_at": "2026-12-03T13:50:04Z"
+    }
+  ]
+}
